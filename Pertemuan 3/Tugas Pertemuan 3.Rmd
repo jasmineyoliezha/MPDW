@@ -1,0 +1,162 @@
+---
+title: "Tugas Pertemuan 3"
+author: "JASMINE RAMYA YOLIEZHA"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+# ==============================================================================
+# 1. PERSIAPAN DATA DAN LIBRARY
+# ==============================================================================
+# Mengaktifkan library yang dibutuhkan sesuai Materi 3
+library(dLagM)
+library(dynlm)
+library(MLmetrics)
+library(lmtest)
+library(car)
+
+# Impor Data dari Google Drive / Lokal
+# Pastikan dataset "NewDelhi_Air_quality.csv" ada di working directory
+data_aqi <- read.csv("NewDelhi_Air_quality.csv")
+
+# Membersihkan data dari NA (Sangat penting agar fungsi dLagM tidak error)
+data_aqi <- na.omit(data_aqi)
+
+# Ekstrak variabel yang digunakan
+# Y = AQI (Dependen), X = PM2.5 (Independen)
+data_model <- data.frame(Xt = data_aqi$PM2.5, Yt = data_aqi$AQI)
+
+# Membagi data (Misal 80% Training untuk model, 20% Testing untuk akurasi)
+n <- nrow(data_model)
+n_train <- round(0.8 * n)
+
+train <- data_model[1:n_train, ]
+test <- data_model[(n_train+1):n, ]
+
+# Mengubah format data menjadi objek Time Series (ts)
+train.ts <- ts(train)
+test.ts <- ts(test)
+data.ts <- ts(data_model)
+
+h_test <- nrow(test) # jumlah data uji untuk ramalan
+
+
+# ==============================================================================
+# 2. MODEL KOYCK
+# ==============================================================================
+# Membangun Model Koyck
+model.koyck <- koyckDlm(x = train$Xt, y = train$Yt)
+summary(model.koyck)
+
+# Peramalan model Koyck ke data testing
+fore.koyck <- forecast(model = model.koyck, x = test$Xt, h = h_test)
+
+# Akurasi dan Deviance
+mape.koyck <- MAPE(fore.koyck$forecasts, test$Yt)
+dev.koyck <- deviance(model.koyck$model)
+
+
+# ==============================================================================
+# 3. REGRESSION WITH DISTRIBUTED LAG (DLM)
+# ==============================================================================
+# Penentuan Lag Optimum menggunakan finiteDLMauto (error.type = "AIC")
+cat("Pencarian Lag Optimum DLM:\n")
+finiteDLMauto(formula = Yt ~ Xt,
+              data = data.frame(train), q.min = 1, q.max = 10,
+              model.type = "dlm", error.type = "AIC", trace = TRUE)
+
+# CATATAN: Lihat output di atas (trace). Pilih lag (q) yang menghasilkan AIC terkecil.
+# Untuk simulasi ini, kita misalkan lag optimum yang terpilih dari tabel adalah q = 2
+q_opt_dlm <- 2 
+
+# Membangun ulang DLM dengan Lag Optimum
+model.dlm.opt <- dlm(x = train$Xt, y = train$Yt, q = q_opt_dlm)
+summary(model.dlm.opt)
+
+# Peramalan model DLM Optimum
+fore.dlm.opt <- forecast(model = model.dlm.opt, x = test$Xt, h = h_test)
+
+# Akurasi dan Deviance
+mape.dlm.opt <- MAPE(fore.dlm.opt$forecasts, test$Yt)
+dev.dlm.opt <- deviance(model.dlm.opt$model)
+
+
+# ==============================================================================
+# 4. AUTOREGRESSIVE DISTRIBUTED LAG (ARDL)
+# ==============================================================================
+# Mencari kombinasi lag p (independen) dan q (dependen) terbaik dengan ardlBoundOrders
+model.ardl.opt <- ardlBoundOrders(data = data.frame(train), ic = "AIC", formula = Yt ~ Xt)
+
+# Ekstraksi kombinasi lag dengan AIC terkecil (sama seperti struktur di Materi 3)
+min_p <- c()
+for(i in 1:6){
+  min_p[i] <- min(model.ardl.opt$Stat.table[[i]])
+}
+q_opt <- which(min_p == min(min_p, na.rm = TRUE))
+p_opt <- which(model.ardl.opt$Stat.table[[q_opt]] == min(model.ardl.opt$Stat.table[[q_opt]], na.rm = TRUE))
+
+cat("Lag Optimum ARDL -> p (lag X):", p_opt, ", q (lag Y):", q_opt, "\n")
+
+# Membangun Model ARDL Optimum
+model.ardl <- ardlDlm(formula = Yt ~ Xt, data = train, p = p_opt, q = q_opt)
+summary(model.ardl)
+
+# Peramalan ARDL
+fore.ardl <- forecast(model = model.ardl, x = test$Xt, h = h_test)
+
+# Akurasi dan Deviance
+mape.ardl <- MAPE(fore.ardl$forecasts, test$Yt)
+dev.ardl <- deviance(model.ardl$model)
+
+
+# ==============================================================================
+# 5. UJI ASUMSI MODEL (Contoh diterapkan pada Model ARDL)
+# ==============================================================================
+cat("\n=== Uji Asumsi Residual Model ARDL ===\n")
+
+# 1. Uji Autokorelasi (Durbin-Watson) - H0: Tidak ada autokorelasi
+dwtest(model.ardl$model)
+
+# 2. Uji Heteroskedastisitas (Breusch-Pagan) - H0: Ragam homogen
+bptest(model.ardl$model)
+
+# 3. Uji Normalitas (Shapiro-Wilk) - H0: Distribusi normal
+shapiro.test(residuals(model.ardl$model))
+
+
+# ==============================================================================
+# 6. PERBANDINGAN PERFORMA (MAPE & Deviance)
+# ==============================================================================
+akurasi <- matrix(c(mape.koyck, mape.dlm.opt, mape.ardl,
+                    dev.koyck, dev.dlm.opt, dev.ardl), ncol=2)
+row.names(akurasi) <- c("Koyck", "DLM Optimum", paste("ARDL (",p_opt,",",q_opt,")", sep=""))
+colnames(akurasi) <- c("MAPE", "Deviance")
+
+cat("\n=== Ringkasan Kinerja Model ===\n")
+print(akurasi)
+
+
+# ==============================================================================
+# 7. VISUALISASI AKTUAL VS PERAMALAN (Base Plot R)
+# ==============================================================================
+# Menggunakan styling yang setara dengan modul
+par(mfrow=c(1,1))
+# Tentukan limit Y disesuaikan dengan range data (Bisa diganti jika nilai prediksi out-of-bounds)
+batas_y <- c(min(test$Yt, fore.koyck$forecasts)*0.9, max(test$Yt, fore.koyck$forecasts)*1.1)
+
+plot(test$Xt, test$Yt, type="b", col="black", lwd=2, ylim=batas_y,
+     ylab="Nilai AQI", xlab="Nilai PM2.5", main="Perbandingan Model Peramalan Udara (AQI)")
+
+lines(test$Xt, fore.koyck$forecasts, col="red", type="b", pch=16)
+lines(test$Xt, fore.dlm.opt$forecasts, col="blue", type="b", pch=17)
+lines(test$Xt, fore.ardl$forecasts, col="green", type="b", pch=18)
+
+legend("topleft", legend=c("Aktual", "Koyck", "DLM Optimum", "ARDL Optimum"),
+       col=c("black","red","blue","green"), lty=1, pch=c(1,16,17,18), cex=0.8, inset=0.02)
+```
+
