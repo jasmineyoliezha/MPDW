@@ -1,0 +1,531 @@
+---
+title: "Latihan Pertemuan 4: Pembangkitan Data MA(2), AR(2), dan ARMA(2,2)"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    code_folding: show
+    df_print: paged
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE,
+                      fig.align = "center")
+```
+
+# Persiapan
+
+Semua proses dibangkitkan dari *white noise* berdistribusi normal baku sebanyak 300 observasi. Proses dibangkitkan dengan dua cara, yaitu **manual** (menggunakan *loop*) dan menggunakan fungsi **`arima.sim()`**. Konvensi yang dipakai pada `arima.sim()` sama dengan persamaan manual, yaitu parameter MA bertanda positif:
+
+$$
+y_t = e_t + \theta_1 e_{t-1} + \theta_2 e_{t-2} + \phi_1 y_{t-1} + \phi_2 y_{t-2}
+$$
+
+Pada bagian ini juga dibuat dua fungsi bantu agar kode tidak berulang: `lagcor()` untuk menghitung korelasi $Y_t$ dengan $Y_{t-k}$ dan `scatter_lag()` untuk membuat scatterplot antar lag.
+
+```{r persiapan}
+library(TSA)
+
+set.seed(1234)
+n  <- 300
+wn <- rnorm(n)
+
+# korelasi antara Yt dan Yt-k untuk k = 1, 2, 3
+lagcor <- function(x, k = 1:3) {
+  x <- as.numeric(x)
+  sapply(k, function(l) cor(x[-(1:l)], x[1:(length(x) - l)]))
+}
+
+# scatterplot Yt vs Yt-1, Yt vs Yt-2, dan Yt vs Yt-3
+scatter_lag <- function(x, nama = "") {
+  x <- as.numeric(x)
+  n <- length(x)
+  par(mfrow = c(1, 3))
+  for (l in 1:3) {
+    yt  <- x[-(1:l)]
+    ytl <- x[1:(n - l)]
+    plot(y = yt, x = ytl,
+         xlab = paste0("Y(t-", l, ")"), ylab = "Y(t)",
+         main = paste0(nama, ": Yt vs Yt-", l))
+  }
+  par(mfrow = c(1, 1))
+}
+```
+
+---
+
+# Proses MA(2)
+
+Model yang dibangkitkan:
+
+$$
+y_t = e_t + 0.4\,e_{t-1} + 0.6\,e_{t-2}, \qquad \theta_1 = 0.4,\ \theta_2 = 0.6
+$$
+
+## Pembangkitan Data MA(2)
+
+### Cara manual
+
+Karena diperlukan dua nilai awal untuk $e_{t-1}$ dan $e_{t-2}$, dua nilai pertama *white noise* dipakai sebagai nilai awal.
+
+```{r ma2-manual}
+ma2 <- wn[1:2]
+for (i in 3:n) {
+  ma2[i] <- wn[i] + 0.4 * wn[i - 1] + 0.6 * wn[i - 2]
+}
+head(ma2, 20)
+length(ma2)
+```
+
+### Dengan `arima.sim`
+
+```{r ma2-arimasim}
+set.seed(1234)
+ma2_sim <- arima.sim(list(order = c(0, 0, 2), ma = c(0.4, 0.6)), n = n)
+head(ma2_sim, 20)
+length(ma2_sim)
+```
+
+## Karakteristik MA(2)
+
+### Plot Time Series
+
+```{r ma2-ts}
+par(mfrow = c(1, 2))
+ts.plot(ma2, main = "MA(2) Manual")
+ts.plot(ma2_sim, main = "MA(2) arima.sim")
+par(mfrow = c(1, 1))
+```
+
+Berdasarkan plot time series, data MA(2) yang dibangkitkan berfluktuasi di sekitar nilai tengah yang konstan (sekitar 0) dengan lebar fluktuasi yang relatif sama sepanjang waktu, sehingga data **stasioner** dalam rataan dan ragam. Hal ini sesuai teori, karena proses MA berhingga selalu stasioner untuk nilai $\theta$ berapa pun.
+
+### Plot ACF
+
+```{r ma2-acf}
+par(mfrow = c(1, 2))
+acf(ma2, lag.max = 20, main = "ACF MA(2) Manual")
+acf(ma2_sim, lag.max = 20, main = "ACF MA(2) arima.sim")
+par(mfrow = c(1, 1))
+```
+
+Berdasarkan plot ACF, terlihat bahwa plot ACF **cuts off setelah lag ke-2**, yaitu lag 1 dan lag 2 signifikan sedangkan lag-lag setelahnya berada dalam batas selang kepercayaan. Hal ini sesuai dengan ciri proses MA(2).
+
+### Plot PACF
+
+```{r ma2-pacf}
+par(mfrow = c(1, 2))
+pacf(ma2, lag.max = 20, main = "PACF MA(2) Manual")
+pacf(ma2_sim, lag.max = 20, main = "PACF MA(2) arima.sim")
+par(mfrow = c(1, 1))
+```
+
+Berdasarkan plot PACF, terlihat bahwa plot PACF cenderung **tails off** (menurun secara eksponensial/membentuk gelombang sinus), sesuai dengan teori proses MA.
+
+### Plot EACF
+
+```{r ma2-eacf}
+eacf(ma2)
+eacf(ma2_sim)
+```
+
+Berdasarkan pola segitiga nol pada plot EACF, terlihat bahwa ujung kiri atas segitiga nol berada pada ordo **AR(0)** dan ordo **MA(2)**, sehingga model teridentifikasi sebagai MA(2).
+
+### Identifikasi Kestasioneran dan Keterbalikan
+
+Selain secara visual, kestasioneran dan keterbalikan (*invertibility*) dapat dicek dari akar polinomial MA, $1 + \theta_1 B + \theta_2 B^2 = 0$. Proses MA bersifat *invertible* jika seluruh akar berada di luar lingkaran satuan (modulus > 1).
+
+```{r ma2-akar}
+akar_ma <- polyroot(c(1, 0.4, 0.6))
+akar_ma
+Mod(akar_ma)
+```
+
+Seluruh akar memiliki modulus lebih dari 1, sehingga proses MA(2) ini *invertible* dan juga stasioner.
+
+## Scatterplot Antar Lag
+
+```{r ma2-scatter, fig.width=11, fig.height=4}
+scatter_lag(ma2, "MA(2)")
+```
+
+Scatterplot $Y_t$ dengan $Y_{t-1}$ dan $Y_t$ dengan $Y_{t-2}$ menunjukkan hubungan positif, sedangkan scatterplot $Y_t$ dengan $Y_{t-3}$ cenderung membentuk sebaran acak tanpa pola (tidak ada hubungan). Hal ini sesuai dengan sifat proses MA(2) yang autokorelasinya terputus setelah lag ke-2.
+
+## Autokorelasi
+
+### Dari data bangkitan
+
+```{r ma2-cor}
+cor_ma2 <- lagcor(ma2)
+cor_ma2_sim <- lagcor(ma2_sim)
+cor_ma2
+cor_ma2_sim
+```
+
+### Secara teoritis
+
+Untuk proses MA(2):
+
+$$
+\rho_1 = \frac{\theta_1 + \theta_1\theta_2}{1 + \theta_1^2 + \theta_2^2}, \qquad
+\rho_2 = \frac{\theta_2}{1 + \theta_1^2 + \theta_2^2}, \qquad
+\rho_k = 0 \ \text{untuk} \ k \ge 3
+$$
+
+$$
+\rho_1 = \frac{0.4 + (0.4)(0.6)}{1 + 0.4^2 + 0.6^2} = \frac{0.64}{1.52} = 0.4211, \qquad
+\rho_2 = \frac{0.6}{1.52} = 0.3947, \qquad
+\rho_3 = 0
+$$
+
+```{r ma2-teori}
+th1 <- 0.4; th2 <- 0.6
+rho1 <- (th1 + th1 * th2) / (1 + th1^2 + th2^2)
+rho2 <- th2 / (1 + th1^2 + th2^2)
+teori_ma2 <- c(rho1, rho2, 0)
+teori_ma2
+
+# pembanding: fungsi bawaan R
+ARMAacf(ma = c(0.4, 0.6), lag.max = 3)[-1]
+```
+
+### Perbandingan
+
+```{r ma2-banding}
+data.frame(Lag = 1:3,
+           Manual = cor_ma2,
+           arima.sim = cor_ma2_sim,
+           Teoritis = teori_ma2)
+```
+
+Autokorelasi hasil simulasi (baik manual maupun `arima.sim`) mendekati nilai teoritisnya, yaitu sekitar 0.42 pada lag 1, sekitar 0.39 pada lag 2, dan mendekati 0 pada lag 3. Perbedaan kecil terjadi karena adanya galat pengambilan contoh acak.
+
+---
+
+# Proses AR(2)
+
+Model yang dibangkitkan:
+
+$$
+y_t = e_t + 0.5\,y_{t-1} + 0.2\,y_{t-2}, \qquad \phi_1 = 0.5,\ \phi_2 = 0.2
+$$
+
+## Pembangkitan Data AR(2)
+
+### Cara manual
+
+Dua nilai pertama *white noise* dipakai sebagai nilai awal $y_1$ dan $y_2$.
+
+```{r ar2-manual}
+ar2 <- wn[1:2]
+for (i in 3:n) {
+  ar2[i] <- wn[i] + 0.5 * ar2[i - 1] + 0.2 * ar2[i - 2]
+}
+head(ar2, 20)
+length(ar2)
+```
+
+### Dengan `arima.sim`
+
+```{r ar2-arimasim}
+set.seed(1234)
+ar2_sim <- arima.sim(list(order = c(2, 0, 0), ar = c(0.5, 0.2)), n = n)
+head(ar2_sim, 20)
+length(ar2_sim)
+```
+
+## Karakteristik AR(2)
+
+### Plot Time Series
+
+```{r ar2-ts}
+par(mfrow = c(1, 2))
+ts.plot(ar2, main = "AR(2) Manual")
+ts.plot(ar2_sim, main = "AR(2) arima.sim")
+par(mfrow = c(1, 1))
+```
+
+Berdasarkan plot time series, data AR(2) berfluktuasi di sekitar nilai tengah yang konstan dengan ragam yang relatif stabil, sehingga data cenderung **stasioner** dalam rataan dan ragam. Dibandingkan MA(2), gerakan datanya terlihat lebih "mulus" karena adanya ketergantungan pada nilai-nilai sebelumnya.
+
+### Plot ACF
+
+```{r ar2-acf}
+par(mfrow = c(1, 2))
+acf(ar2, lag.max = 20, main = "ACF AR(2) Manual")
+acf(ar2_sim, lag.max = 20, main = "ACF AR(2) arima.sim")
+par(mfrow = c(1, 1))
+```
+
+Berdasarkan plot ACF, terlihat bahwa plot ACF **tails off** (menurun secara eksponensial menuju nol), sesuai dengan teori proses AR.
+
+### Plot PACF
+
+```{r ar2-pacf}
+par(mfrow = c(1, 2))
+pacf(ar2, lag.max = 20, main = "PACF AR(2) Manual")
+pacf(ar2_sim, lag.max = 20, main = "PACF AR(2) arima.sim")
+par(mfrow = c(1, 1))
+```
+
+Berdasarkan plot PACF, terlihat bahwa plot PACF **cuts off setelah lag ke-2**, sejalan dengan teori proses AR(2).
+
+### Plot EACF
+
+```{r ar2-eacf}
+eacf(ar2)
+eacf(ar2_sim)
+```
+
+Berdasarkan pola segitiga nol pada plot EACF, terlihat bahwa ujung kiri atas segitiga nol berada pada ordo **AR(2)** dan ordo **MA(0)**, sehingga model teridentifikasi sebagai AR(2).
+
+### Identifikasi Kestasioneran
+
+Proses AR stasioner jika seluruh akar polinomial karakteristik $1 - \phi_1 B - \phi_2 B^2 = 0$ berada di luar lingkaran satuan. Secara ekuivalen, syarat untuk AR(2) adalah $\phi_1 + \phi_2 < 1$, $\phi_2 - \phi_1 < 1$, dan $|\phi_2| < 1$.
+
+```{r ar2-akar}
+akar_ar <- polyroot(c(1, -0.5, -0.2))
+akar_ar
+Mod(akar_ar)
+
+# pengecekan syarat stasioneritas AR(2)
+c(phi1_plus_phi2  = 0.5 + 0.2,
+  phi2_minus_phi1 = 0.2 - 0.5,
+  abs_phi2        = abs(0.2))
+```
+
+Seluruh akar memiliki modulus lebih dari 1 dan ketiga syarat terpenuhi, sehingga proses AR(2) ini **stasioner**.
+
+## Scatterplot Antar Lag
+
+```{r ar2-scatter, fig.width=11, fig.height=4}
+scatter_lag(ar2, "AR(2)")
+```
+
+Scatterplot $Y_t$ dengan $Y_{t-1}$, $Y_{t-2}$, dan $Y_{t-3}$ semuanya menunjukkan hubungan positif, dengan kekuatan hubungan yang semakin melemah seiring bertambahnya lag. Hal ini sesuai dengan sifat ACF proses AR yang tails off.
+
+## Autokorelasi
+
+### Dari data bangkitan
+
+```{r ar2-cor}
+cor_ar2 <- lagcor(ar2)
+cor_ar2_sim <- lagcor(ar2_sim)
+cor_ar2
+cor_ar2_sim
+```
+
+### Secara teoritis
+
+Untuk proses AR(2), autokorelasi dihitung dengan persamaan Yule-Walker:
+
+$$
+\rho_1 = \frac{\phi_1}{1-\phi_2}, \qquad
+\rho_k = \phi_1\rho_{k-1} + \phi_2\rho_{k-2}, \quad k \ge 2, \ \rho_0 = 1
+$$
+
+$$
+\begin{aligned}
+\rho_1 &= \frac{0.5}{1-0.2} = 0.625 \\
+\rho_2 &= 0.5(0.625) + 0.2(1) = 0.5125 \\
+\rho_3 &= 0.5(0.5125) + 0.2(0.625) = 0.38125
+\end{aligned}
+$$
+
+```{r ar2-teori}
+ph1 <- 0.5; ph2 <- 0.2
+r1 <- ph1 / (1 - ph2)
+r2 <- ph1 * r1 + ph2
+r3 <- ph1 * r2 + ph2 * r1
+teori_ar2 <- c(r1, r2, r3)
+teori_ar2
+
+# pembanding: fungsi bawaan R
+ARMAacf(ar = c(0.5, 0.2), lag.max = 3)[-1]
+```
+
+### Perbandingan
+
+```{r ar2-banding}
+data.frame(Lag = 1:3,
+           Manual = cor_ar2,
+           arima.sim = cor_ar2_sim,
+           Teoritis = teori_ar2)
+```
+
+Autokorelasi hasil simulasi mendekati nilai teoritisnya (0.625; 0.5125; dan 0.38125) dan menurun secara bertahap seiring bertambahnya lag. Selisih yang muncul disebabkan oleh variasi pengambilan contoh acak.
+
+---
+
+# Proses ARMA(2,2)
+
+Model yang dibangkitkan:
+
+$$
+y_t = e_t + 0.4\,e_{t-1} + 0.6\,e_{t-2} + 0.5\,y_{t-1} + 0.2\,y_{t-2}
+$$
+
+dengan $\theta_1 = 0.4$, $\theta_2 = 0.6$, $\phi_1 = 0.5$, dan $\phi_2 = 0.2$.
+
+## Pembangkitan Data ARMA(2,2)
+
+### Cara manual
+
+```{r arma22-manual}
+arma22 <- wn[1:2]
+for (i in 3:n) {
+  arma22[i] <- wn[i] +
+    0.4 * wn[i - 1] + 0.6 * wn[i - 2] +      # komponen MA
+    0.5 * arma22[i - 1] + 0.2 * arma22[i - 2]  # komponen AR
+}
+head(arma22, 20)
+length(arma22)
+```
+
+### Dengan `arima.sim`
+
+```{r arma22-arimasim}
+set.seed(1234)
+arma22_sim <- arima.sim(list(order = c(2, 0, 2),
+                             ar = c(0.5, 0.2),
+                             ma = c(0.4, 0.6)), n = n)
+head(arma22_sim, 20)
+length(arma22_sim)
+```
+
+## Karakteristik ARMA(2,2)
+
+### Plot Time Series
+
+```{r arma22-ts}
+par(mfrow = c(1, 2))
+ts.plot(arma22, main = "ARMA(2,2) Manual")
+ts.plot(arma22_sim, main = "ARMA(2,2) arima.sim")
+par(mfrow = c(1, 1))
+```
+
+Berdasarkan plot time series, data ARMA(2,2) berfluktuasi di sekitar nilai tengah yang konstan tanpa tren dan dengan ragam yang relatif stabil, sehingga data cenderung **stasioner** dalam rataan dan ragam.
+
+### Plot ACF
+
+```{r arma22-acf}
+par(mfrow = c(1, 2))
+acf(arma22, lag.max = 20, main = "ACF ARMA(2,2) Manual")
+acf(arma22_sim, lag.max = 20, main = "ACF ARMA(2,2) arima.sim")
+par(mfrow = c(1, 1))
+```
+
+Berdasarkan plot ACF, terlihat bahwa plot ACF **tails off**, sesuai dengan teori proses ARMA.
+
+### Plot PACF
+
+```{r arma22-pacf}
+par(mfrow = c(1, 2))
+pacf(arma22, lag.max = 20, main = "PACF ARMA(2,2) Manual")
+pacf(arma22_sim, lag.max = 20, main = "PACF ARMA(2,2) arima.sim")
+par(mfrow = c(1, 1))
+```
+
+Berdasarkan plot PACF, terlihat bahwa plot PACF juga **tails off**, sesuai dengan teori proses ARMA. Karena ACF dan PACF sama-sama tails off, ordo model tidak dapat ditentukan dari kedua plot tersebut dan diperlukan EACF.
+
+### Plot EACF
+
+```{r arma22-eacf}
+eacf(arma22)
+eacf(arma22_sim)
+```
+
+Berdasarkan pola segitiga nol pada plot EACF, ujung kiri atas segitiga nol seharusnya berada pada ordo **AR(2)** dan ordo **MA(2)**. Pada ordo yang lebih tinggi, pola dapat sedikit bergeser karena adanya galat pengambilan contoh.
+
+### Identifikasi Kestasioneran dan Keterbalikan
+
+Kestasioneran ARMA ditentukan oleh komponen AR, sedangkan keterbalikan ditentukan oleh komponen MA.
+
+```{r arma22-akar}
+# komponen AR (stasioneritas)
+Mod(polyroot(c(1, -0.5, -0.2)))
+
+# komponen MA (invertibilitas)
+Mod(polyroot(c(1, 0.4, 0.6)))
+```
+
+Seluruh akar komponen AR dan MA berada di luar lingkaran satuan, sehingga proses ARMA(2,2) ini **stasioner** dan *invertible*.
+
+## Scatterplot Antar Lag
+
+```{r arma22-scatter, fig.width=11, fig.height=4}
+scatter_lag(arma22, "ARMA(2,2)")
+```
+
+Scatterplot $Y_t$ dengan $Y_{t-1}$, $Y_{t-2}$, dan $Y_{t-3}$ menunjukkan hubungan positif yang melemah seiring bertambahnya lag.
+
+## Autokorelasi
+
+### Dari data bangkitan
+
+```{r arma22-cor}
+cor_arma22 <- lagcor(arma22)
+cor_arma22_sim <- lagcor(arma22_sim)
+cor_arma22
+cor_arma22_sim
+```
+
+### Secara teoritis
+
+Autokorelasi ARMA(2,2) dihitung dari fungsi autokovarians, yang dapat dinyatakan melalui bobot $\psi$ (representasi MA tak hingga):
+
+$$
+\psi_0 = 1, \qquad
+\psi_j = \theta_j + \phi_1\psi_{j-1} + \phi_2\psi_{j-2}
+\quad (\theta_j = 0 \ \text{untuk} \ j > 2)
+$$
+
+$$
+\gamma_k = \sigma^2\sum_{j=0}^{\infty}\psi_j\psi_{j+k}, \qquad \rho_k = \frac{\gamma_k}{\gamma_0}
+$$
+
+```{r arma22-teori}
+ph <- c(0.5, 0.2)
+th <- c(0.4, 0.6)
+
+# bobot psi (dipotong pada 500 suku, cukup karena psi_j menyusut cepat)
+J <- 500
+psi <- numeric(J + 1)
+psi[1] <- 1                                   # psi_0
+for (j in 1:J) {
+  tj <- if (j <= 2) th[j] else 0
+  p1 <- psi[j]                                # psi_{j-1}
+  p2 <- if (j >= 2) psi[j - 1] else 0         # psi_{j-2}
+  psi[j + 1] <- tj + ph[1] * p1 + ph[2] * p2
+}
+
+# gamma_k / sigma^2
+gam <- sapply(0:3, function(k) sum(psi[1:(J + 1 - k)] * psi[(1 + k):(J + 1)]))
+teori_arma22 <- (gam / gam[1])[-1]
+teori_arma22
+
+# pembanding: fungsi bawaan R
+ARMAacf(ar = c(0.5, 0.2), ma = c(0.4, 0.6), lag.max = 3)[-1]
+```
+
+### Perbandingan
+
+```{r arma22-banding}
+data.frame(Lag = 1:3,
+           Manual = cor_arma22,
+           arima.sim = cor_arma22_sim,
+           Teoritis = teori_arma22)
+```
+
+Autokorelasi hasil simulasi mendekati nilai teoritisnya dan menurun secara bertahap seiring bertambahnya lag, sesuai dengan sifat ACF proses ARMA yang tails off. Selisih yang ada berasal dari galat pengambilan contoh acak.
+
+---
+
+# Ringkasan
+
+```{r ringkasan, echo=FALSE}
+data.frame(
+  Model = c("MA(2)", "AR(2)", "ARMA(2,2)"),
+  ACF = c("Cuts off setelah lag 2", "Tails off", "Tails off"),
+  PACF = c("Tails off", "Cuts off setelah lag 2", "Tails off"),
+  EACF = c("AR(0), MA(2)", "AR(2), MA(0)", "AR(2), MA(2)"),
+  Stasioner = c("Ya", "Ya", "Ya")
+)
+```
